@@ -21,28 +21,46 @@ let logs = [];
 let blockedUsers = new Set();
 let userStats = {};
 
-// Fayllarni yuklash
-function loadData() {
+const fsp = fs.promises;
+
+// Fayllarni yuklash (async)
+async function loadData() {
   try {
-    if (fs.existsSync(CONFIG.LOG_FILE)) {
-      logs = JSON.parse(fs.readFileSync(CONFIG.LOG_FILE, 'utf8'));
+    const [logData, blockedData] = await Promise.all([
+      fsp.readFile(CONFIG.LOG_FILE, 'utf8').catch(() => null),
+      fsp.readFile(CONFIG.BLOCKED_USERS_FILE, 'utf8').catch(() => null)
+    ]);
+
+    if (logData) {
+      logs = JSON.parse(logData);
     }
-    if (fs.existsSync(CONFIG.BLOCKED_USERS_FILE)) {
-      blockedUsers = new Set(JSON.parse(fs.readFileSync(CONFIG.BLOCKED_USERS_FILE, 'utf8')));
+    if (blockedData) {
+      blockedUsers = new Set(JSON.parse(blockedData));
     }
   } catch (error) {
     console.error('Ma\'lumotlarni yuklashda xato:', error);
   }
 }
 
-// Fayllarni saqlash
-function saveData() {
-  try {
-    fs.writeFileSync(CONFIG.LOG_FILE, JSON.stringify(logs, null, 2));
-    fs.writeFileSync(CONFIG.BLOCKED_USERS_FILE, JSON.stringify([...blockedUsers], null, 2));
-  } catch (error) {
-    console.error('Ma\'lumotlarni saqlashda xato:', error);
+let saveTimer = null;
+
+function scheduleSave() {
+  if (saveTimer) {
+    return;
   }
+
+  // Tez-tez yozishni kamaytirish uchun kichik debounce
+  saveTimer = setTimeout(async () => {
+    saveTimer = null;
+    try {
+      await Promise.all([
+        fsp.writeFile(CONFIG.LOG_FILE, JSON.stringify(logs, null, 2)),
+        fsp.writeFile(CONFIG.BLOCKED_USERS_FILE, JSON.stringify([...blockedUsers], null, 2))
+      ]);
+    } catch (error) {
+      console.error('Ma\'lumotlarni saqlashda xato:', error);
+    }
+  }, 500);
 }
 
 loadData();
@@ -80,7 +98,7 @@ function logMessage(msg) {
   }
   userStats[msg.from.id].count++;
   
-  saveData();
+  scheduleSave();
   return logEntry;
 }
 
@@ -146,7 +164,7 @@ ${topUsers || 'Ma\'lumot yo\'q'}
     }
     
     blockedUsers.add(userId);
-    saveData();
+    scheduleSave();
     bot.sendMessage(CONFIG.ADMIN_ID, `✅ Foydalanuvchi ${userId} bloklandi`);
   },
 
@@ -162,7 +180,7 @@ ${topUsers || 'Ma\'lumot yo\'q'}
     }
     
     blockedUsers.delete(userId);
-    saveData();
+    scheduleSave();
     bot.sendMessage(CONFIG.ADMIN_ID, `✅ Foydalanuvchi ${userId} blokdan chiqarildi`);
   },
 
